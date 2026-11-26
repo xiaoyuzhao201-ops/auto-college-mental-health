@@ -1,0 +1,63 @@
+name: Package Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v0.1.0)
+        required: true
+        default: v0.1.0
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate release tag
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Choose a release tag in the format v0.1.0.'
+          }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Build Windows x64 ZIP
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:RELEASE_TAG) { throw 'Package version does not match the release tag.' }
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/build-windows.py
+      - name: Smoke-test the extracted launcher on Windows
+        run: |
+          $zip = Get-Item "dist/auto-college-mental-health-${env:RELEASE_TAG}-windows-x64.zip"
+          $work = Join-Path $env:RUNNER_TEMP 'Windows launcher smoke test'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $work
+          Push-Location (Join-Path $work $zip.BaseName)
+          try {
+            $help = cmd.exe /d /c 'start-windows.cmd --help <nul' | Out-String
+            if ($LASTEXITCODE -ne 0 -or $help -notmatch '--change-course') { throw "Launcher failed: $help" }
+            .\runtime\node.exe --input-type=module -e "import { loadPlaywright } from './course-helper.mjs'; if (!loadPlaywright().chromium.executablePath().endsWith('.exe')) process.exit(1)"
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged Playwright did not load.' }
+          } finally {
+            Pop-Location
+          }
+      - name: Attach the verified files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "dist/auto-college-mental-health-${env:RELEASE_TAG}-windows-x64.zip"
+          gh release upload $env:RELEASE_TAG $zip "$zip.sha256" --repo $env:GITHUB_REPOSITORY
