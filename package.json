@@ -1,0 +1,17 @@
+{
+  "name": "auto-college-mental-health",
+  "version": "0.1.0",
+  "private": true,
+  "description": "全自动大学生心理健康，智慧树课程播放与随堂弹题助手。",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node course-helper.mjs",
+    "check": "node --check course-helper.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}
